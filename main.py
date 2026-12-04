@@ -6,12 +6,14 @@ How to use:
   2. Stand somewhere and click that spot on the map: the app scans WiFi there.
   3. Repeat around the building. The heat map redraws after every point.
   4. Pick what to map: the connected network, one SSID, one BSSID, or the strongest signal.
+  5. Save survey / Open survey keep your work in a .json file; Export PNG saves the picture.
 
 Run:  python main.py
 """
 
 from __future__ import annotations
 
+import os
 import queue
 import threading
 import tkinter as tk
@@ -19,7 +21,9 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
+import survey_io
 from heatmap import classify, coverage_summary, idw_grid, make_overlay, signal_at
+from survey_io import DOT_COLORS, DOT_RADIUS
 from wifi_scanner import Sample, WindowsScanner
 
 
@@ -30,8 +34,6 @@ from wifi_scanner import Sample, WindowsScanner
 BLANK_SIZE = (800, 600)        # blank grid size in pixels
 GRID_SPACING = 50              # blank grid line spacing in pixels
 MAX_PLAN_SIZE = (1200, 800)    # bigger floor plans are shrunk to fit the screen
-DOT_RADIUS = 6
-DOT_COLORS = {"good": "#1a9850", "weak": "#fdae61", "dead": "#d73027"}
 
 MODES = {                      # dropdown label -> signal_at() mode
     "Connected network": "connected",
@@ -73,7 +75,13 @@ class HeatmapApp:
     # -- layout -------------------------------------------------------------
 
     def _build_widgets(self):
-        bar = ttk.Frame(self.root, padding=4)          # toolbar across the top
+        files = ttk.Frame(self.root, padding=(4, 4, 4, 0))   # top row: survey files
+        files.pack(side="top", fill="x")
+        ttk.Button(files, text="Open survey...", command=self.open_survey).pack(side="left")
+        ttk.Button(files, text="Save survey...", command=self.save_survey).pack(side="left", padx=4)
+        ttk.Button(files, text="Export PNG...", command=self.export_png).pack(side="left")
+
+        bar = ttk.Frame(self.root, padding=4)          # second row: floor plan + what to map
         bar.pack(side="top", fill="x")
 
         ttk.Button(bar, text="Load floor plan...", command=self.load_floor_plan).pack(side="left")
@@ -206,6 +214,72 @@ class HeatmapApp:
             return text.split(" ")[0]                  # "aa:bb:..  (HomeNet)" -> "aa:bb:.."
         return text
 
+    def map_ready(self) -> bool:
+        """True when there are points and, for SSID/BSSID mode, a network is chosen."""
+        mode = MODES[self.mode_var.get()]
+        return bool(self.samples) and (self.selected_target() != ""
+                                       or mode in ("connected", "strongest"))
+
+    # -- save / open / export -----------------------------------------------
+
+    def save_survey(self):
+        if not self.samples:
+            messagebox.showinfo("Save survey", "There are no survey points to save yet.")
+            return
+        path = filedialog.asksaveasfilename(
+            title="Save survey", defaultextension=".json",
+            filetypes=[("Survey files", "*.json"), ("All files", "*.*")])
+        if not path:
+            return                                     # user pressed Cancel
+        try:
+            survey_io.save_survey(path, self.samples, self.plan)
+        except OSError as err:                         # e.g. folder is read-only
+            messagebox.showerror("Can't save survey", str(err))
+            return
+        self.status_var.set(f"Saved {len(self.samples)} point(s) to {os.path.basename(path)}")
+
+    def open_survey(self):
+        if self.scanning:
+            messagebox.showinfo("Open survey", "Wait for the current scan to finish.")
+            return
+        if self.samples and not messagebox.askyesno(
+                "Open survey", "Opening a survey replaces your current points. Continue?"):
+            return
+        path = filedialog.askopenfilename(
+            title="Open survey", filetypes=[("Survey files", "*.json"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            samples, plan = survey_io.load_survey(path)
+        except (OSError, ValueError) as err:           # can't read it, or not a survey file
+            messagebox.showerror("Can't open survey", str(err))
+            return
+        self.plan = plan
+        self.samples = samples
+        self.update_targets()                          # refill the SSID/BSSID dropdown
+        self.redraw()
+
+    def export_png(self):
+        if not self.map_ready():
+            messagebox.showinfo("Export PNG", "Scan some points (and choose a network) first.")
+            return
+        path = filedialog.asksaveasfilename(
+            title="Export heat map", defaultextension=".png",
+            filetypes=[("PNG image", "*.png")])
+        if not path:
+            return
+        # Footer text, e.g. "One network (SSID): HomeNet" or "Strongest signal".
+        description = self.mode_var.get()
+        if self.target_var.get():
+            description += f": {self.target_var.get()}"
+        try:
+            survey_io.export_png(path, self.plan, self.samples,
+                                 MODES[self.mode_var.get()], self.selected_target(), description)
+        except (OSError, ValueError) as err:
+            messagebox.showerror("Can't export PNG", str(err))
+            return
+        self.status_var.set(f"Exported heat map to {os.path.basename(path)}")
+
     # -- drawing ------------------------------------------------------------
 
     def redraw(self):
@@ -214,7 +288,7 @@ class HeatmapApp:
         target = self.selected_target()
         width, height = self.plan.size
         picture = self.plan.convert("RGBA")
-        show_map = bool(self.samples) and (target != "" or mode in ("connected", "strongest"))
+        show_map = self.map_ready()
 
         if show_map:
             values = [signal_at(s, mode, target) for s in self.samples]

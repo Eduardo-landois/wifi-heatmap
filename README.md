@@ -9,7 +9,7 @@ that maps WiFi signal strength across a floor plan.
 - IDW interpolation between points, drawn as a red-yellow-green heat map (dBm)
 - Filter by the connected network, a specific SSID, or a specific access point (BSSID)
 - Coverage summary (% good / weak / dead zone)
-- Save/load surveys as JSON, export a PNG report
+- Save/load surveys as JSON, export a PNG report ✅
 - Later: walking-line mode, outdoor GPS mode (Garmin FIT files), camera/AI floor plans
 
 ## Project structure
@@ -17,6 +17,7 @@ that maps WiFi signal strength across a floor plan.
 |---|---|
 | `wifi_scanner.py` | Reads real WiFi signals using Windows' `netsh` command |
 | `heatmap.py` | IDW interpolation, coverage summary, and the colored heat map overlay |
+| `survey_io.py` | Save/open surveys as JSON, export the heat map as a PNG report |
 | `main.py` | Tkinter GUI: floor plan, click-to-scan, live heat map and coverage |
 | `tests/` | Unit tests |
 
@@ -85,3 +86,17 @@ python main.py
 
 The scan runs in a background thread, so the window doesn't freeze while `netsh` works.
 Switching floor plans clears your points, because their positions belong to the old plan.
+
+## Step 4: save, open and export
+The top toolbar row has three buttons:
+
+- **Save survey...** writes everything to one `.json` file: every survey point (position,
+  time, and every access point heard there) **and the floor plan picture itself**, stored
+  as base64 text. That way one file holds the whole survey and opens on any computer.
+- **Open survey...** loads a `.json` file back, with its floor plan and points, so you can
+  keep surveying or switch what's mapped. Files that aren't surveys, or are damaged, are
+  rejected with an error message instead of crashing the app.
+- **Export PNG...** saves a picture of the current heat map (floor plan, colors, dots and
+  dBm labels) with a footer showing what was mapped, the Good / Weak / Dead percentages, a
+  color key and the date. It maps whatever the **Map** dropdowns show, so to export a
+  different network, switch the dropdown and export again.
